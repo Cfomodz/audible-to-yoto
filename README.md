@@ -49,6 +49,7 @@ audible-to-yoto list                              # your library: ASIN, hours, w
 audible-to-yoto run --title "Matilda"             # everything, end to end
 audible-to-yoto run --asin B017V4IM1G --preview   # same, plus work/<ASIN>/preview.png of the icons
 audible-to-yoto run --all                         # the whole library
+audible-to-yoto run --downloaded                  # every book already downloaded; no new downloads
 audible-to-yoto icons --title "Matilda"           # match icons and write the preview sheet only
 ```
 
@@ -59,6 +60,7 @@ Useful `run` flags:
 | Flag | What it does |
 |---|---|
 | `--no-upload` | Download, convert, and match icons only. Nothing is sent to Yoto. |
+| `--downloaded` | Instead of `--asin`/`--title`/`--all`: every book already in `aax_downloads/`. Pair with a `--no-upload` pass to download a batch first and upload it later. Books already on Yoto are skipped quickly ("unchanged"). |
 | `--icon-tag "harry potter"` | Search yotoicons.com for this tag instead of one derived from the book title. |
 | `--icons generated` | Skip yotoicons.com entirely and use numbered icons. |
 | `--bitrate 96k` | Mono MP3 bitrate. Default `64k` (about 29 MB per hour). |

@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from audible_to_yoto.audible_lib import AudibleError, Book, _title_base, book_from_export, find_download, read_voucher, resolve_books
+from audible_to_yoto.audible_lib import AudibleError, Book, _title_base, book_from_export, downloaded_books, find_download, read_voucher, resolve_books
 
 
 def test_book_from_export_handles_lists_and_dashes():
@@ -81,3 +81,15 @@ def test_find_download_missing(tmp_path):
     _make_download(tmp_path)
     assert find_download(tmp_path, Book(asin="OTHER", title="Nope")) is None
     assert find_download(tmp_path / "missing", Book(asin="OTHER", title="Nope")) is None
+
+
+def test_downloaded_books_only_returns_books_with_audio(tmp_path):
+    _make_download(tmp_path, base="Harry_Potter_Book_1", asin="B1")
+    _make_download(tmp_path, base="Matilda", with_chapters=False, cover=False)  # legacy: found by title
+    (tmp_path / "Half_Done-chapters.json").write_text(json.dumps({"content_metadata": {"content_reference": {"asin": "B2"}}}))  # no audio yet
+    books = [Book(asin="B3", title="Matilda"), Book(asin="B2", title="Half Done"), Book(asin="b1", title="Harry Potter"), Book(asin="B4", title="Never Downloaded")]
+    assert [b.asin for b in downloaded_books(books, tmp_path)] == ["b1", "B3"]
+
+
+def test_downloaded_books_missing_dir(tmp_path):
+    assert downloaded_books([Book(asin="B1", title="x")], tmp_path / "missing") == []

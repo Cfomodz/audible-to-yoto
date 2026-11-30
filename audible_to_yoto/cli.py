@@ -44,6 +44,11 @@ def _books(cfg: Config, args) -> list[audible_lib.Book]:
     if not audible_lib.is_configured():
         raise AudibleError("audible-cli is not set up. Run `audible-to-yoto setup`.")
     books = audible_lib.library_export(cfg.aax_dir / "library.json", refresh=getattr(args, "refresh", False))
+    if getattr(args, "downloaded", False):
+        hits = audible_lib.downloaded_books(books, cfg.aax_dir)
+        if not hits:
+            raise AudibleError(f"No downloaded books found in {cfg.aax_dir}")
+        return hits
     return audible_lib.resolve_books(books, asin=getattr(args, "asin", None), title=getattr(args, "title", None), all_=getattr(args, "all", False))
 
 
@@ -144,6 +149,7 @@ def _add_selector(p: argparse.ArgumentParser, allow_all: bool) -> None:
     g.add_argument("--title", help="part of the title, case-insensitive")
     if allow_all:
         g.add_argument("--all", action="store_true", help="every book in your library")
+        g.add_argument("--downloaded", action="store_true", help="only books already in aax_downloads/; nothing new is downloaded")
 
 
 def _add_icon_opts(p: argparse.ArgumentParser) -> None:

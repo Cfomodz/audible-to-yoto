@@ -43,3 +43,34 @@ def test_setup_and_login_flags():
     assert parser.parse_args(["setup", "--skip-login", "--no-browser"]).skip_login
     assert parser.parse_args(["login", "--no-browser"]).no_browser
     assert parser.parse_args(["list", "--refresh"]).refresh
+
+
+def test_run_downloaded_selector():
+    parser = build_parser()
+    args = parser.parse_args(["run", "--downloaded"])
+    assert args.downloaded and args.asin is None and not args.all
+    for argv in (["run", "--downloaded", "--all"], ["run", "--downloaded", "--asin", "A"], ["icons", "--downloaded"]):
+        with pytest.raises(SystemExit):
+            parser.parse_args(argv)
+
+
+def test_books_downloaded_uses_local_files_only(tmp_path, monkeypatch):
+    import json
+
+    from audible_to_yoto import audible_lib, cli
+    from audible_to_yoto.audible_lib import AudibleError
+    from audible_to_yoto.config import Config
+
+    cfg = Config(data_dir=str(tmp_path))
+    cfg.aax_dir.mkdir()
+    (cfg.aax_dir / "library.json").write_text(json.dumps([{"asin": "B1", "title": "Matilda"}, {"asin": "B2", "title": "The BFG"}]))
+    monkeypatch.setattr(audible_lib, "is_configured", lambda: True)
+    monkeypatch.setattr(audible_lib, "download", lambda *a, **k: pytest.fail("must not download"))
+    args = build_parser().parse_args(["run", "--downloaded"])
+
+    with pytest.raises(AudibleError, match="No downloaded books"):
+        cli._books(cfg, args)
+
+    (cfg.aax_dir / "Matilda-chapters.json").write_text(json.dumps({"content_metadata": {"content_reference": {"asin": "B1"}}}))
+    (cfg.aax_dir / "Matilda-LC_128_44100_stereo.aax").write_bytes(b"x")
+    assert [b.asin for b in cli._books(cfg, args)] == ["B1"]

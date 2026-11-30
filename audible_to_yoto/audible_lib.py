@@ -225,6 +225,25 @@ def find_download(dest_dir: Path, book: Book) -> DownloadSet | None:
     return DownloadSet(base=base, audio_path=audio_path, kind=kind, chapters_path=chapters_path, cover_path=_cover_for_base(dest_dir, base), voucher_path=voucher)
 
 
+def downloaded_books(books: list[Book], dest_dir: Path) -> list[Book]:
+    """The books whose audio is already in dest_dir, sorted by title. Nothing is downloaded."""
+    if not dest_dir.exists():
+        return []
+    # Index the chapter JSONs once so a large library doesn't re-read every file per book.
+    asins = set()
+    for cj in dest_dir.glob("*-chapters.json"):
+        found = load_json(cj, {}).get("content_metadata", {}).get("content_reference", {}).get("asin", "")
+        if found:
+            asins.add(found.upper())
+    hits = []
+    for b in books:
+        legacy = _title_base(b.title)
+        maybe = b.asin.upper() in asins or (legacy and _audio_for_base(dest_dir, legacy))
+        if maybe and find_download(dest_dir, b):
+            hits.append(b)
+    return sorted(hits, key=lambda b: b.title.lower())
+
+
 def audio_source(ds: DownloadSet) -> AudioSource:
     if ds.kind == "aaxc":
         if not ds.voucher_path or not ds.voucher_path.exists():
