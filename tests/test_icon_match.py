@@ -241,3 +241,26 @@ def test_assign_is_deterministic():
     first = assign(chapters, icons, HP)
     second = assign(chapters, list(reversed(icons)), HP)
     assert {k: v.icon.id for k, v in first.items()} == {k: v.icon.id for k, v in second.items()}
+
+
+
+def test_chapter_terms_skip_number_and_filler_words():
+    ch = Chapter(index=8, title="Chapter Seven: Everybody Hates Me but the Horse", start_ms=0, length_ms=1)
+    terms = chapter_terms(ch)
+    words = {w for t in terms for w in t.split()}
+    assert not words & {"chapter", "seven", "everybody", "but", "the"}
+    assert "horse" in terms and "hates" in terms
+
+
+def test_chapter_terms_skip_weak_only_searches():
+    terms = chapter_terms(Chapter(index=17, title="Chapter 4: The Black Thing", start_ms=0, length_ms=1))
+    assert terms == []
+    terms = chapter_terms(Chapter(index=3, title="The Man with Red Eyes and a Dragon", start_ms=0, length_ms=1))
+    assert "dragon" in terms and "man" not in terms and "red" not in terms
+    assert "man red eyes dragon" in terms  # a phrase with a real word in it is still searched
+
+
+def test_filler_words_do_not_score():
+    ch = Chapter(index=1, title="I Get a New Enemy for Christmas", start_ms=0, length_ms=1)
+    gets = Icon(id="1", category="misc", tag1="gets", tag2="", author="x", downloads=999)
+    assert score(ch, gets, set()) == 0.0

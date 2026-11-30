@@ -21,6 +21,32 @@ STOPWORDS = {
     "opening", "end", "closing", "prologue", "epilogue", "introduction", "one", "two", "three",
 }
 
+# Spelled-out numbers: "Chapter Seven: Everybody Hates Me" must not search for or match on "seven".
+NUMBER_WORDS = {
+    "zero", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+    "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
+    "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "second", "third",
+    "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth",
+}
+
+# Everyday verbs, pronouns and connectives. An icon found through "have" or "gets" is random,
+# so these are neither searched for nor counted when scoring.
+FILLER_WORDS = {
+    "have", "has", "had", "having", "get", "gets", "got", "getting", "goes", "going", "went",
+    "gone", "come", "comes", "coming", "came", "make", "makes", "made", "making", "take", "takes",
+    "took", "taken", "put", "puts", "give", "gives", "gave", "let", "lets", "say", "says", "said",
+    "tell", "tells", "told", "how", "what", "when", "where", "why", "which", "whose", "whom",
+    "you", "your", "yours", "him", "them", "our", "ours", "mine", "myself", "not", "but", "nor",
+    "than", "then", "there", "here", "been", "being", "are", "were", "will", "would", "can",
+    "could", "shall", "should", "may", "might", "must", "does", "did", "done", "out", "off",
+    "down", "just", "like", "too", "also", "onto", "without", "within", "every", "each", "all",
+    "any", "some", "few", "many", "much", "only", "even", "ever", "never", "still", "yet",
+    "while", "until", "unless", "because", "around", "across", "toward", "towards", "behind",
+    "beyond", "something", "nothing", "everything", "anything", "someone", "everyone",
+    "everybody", "nobody", "somebody", "anyone", "one's", "ones",
+}
+STOPWORDS |= NUMBER_WORDS | FILLER_WORDS
+
 # Words too generic to identify a book on their own.
 GENERIC_TITLE_WORDS = {
     "book", "story", "stories", "storybook", "tale", "tales", "collection", "complete",
@@ -182,7 +208,9 @@ def chapter_terms(ch: Chapter, max_terms: int = 8) -> list[str]:
     out.extend(sorted(words, key=len, reverse=True))
     seen: list[str] = []
     for t in out:
-        if t and t not in seen:
+        # A search made only of weak words ("black", "man", "thing") can never produce a match
+        # on its own (see score), so it would only cost time.
+        if t and t not in seen and not all(w in WEAK_WORDS or w in GENERIC_TITLE_WORDS for w in t.split()):
             seen.append(t)
     return seen[:max_terms]
 

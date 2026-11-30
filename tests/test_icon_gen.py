@@ -1,4 +1,5 @@
 import hashlib
+import re
 
 from PIL import Image
 
@@ -211,3 +212,37 @@ def test_preview_labels_matched_icons(tmp_path):
     generate_icons(wd, chs, title="Harry Potter", source="yotoicons", client=StubClient(_pool()), log=_quiet)
     preview = write_preview(wd, chs)
     assert preview.exists() and Image.open(preview).size[0] > 0
+
+
+def test_gather_candidates_reports_progress_during_slow_searches(monkeypatch):
+    from audible_to_yoto import icon_gen
+    from audible_to_yoto.icon_gen import gather_candidates
+
+    clock = iter(range(0, 1000, 3))  # every call to monotonic() is 3 s later
+    monkeypatch.setattr(icon_gen.time, "monotonic", lambda: next(clock))
+
+    class Slow:
+        def search(self, term, pages=1):
+            return []
+
+    chs = [Chapter(index=i, title=f"{i}: Dragon Castle Wizard {i}", start_ms=0, length_ms=1) for i in range(1, 6)]
+    logs = []
+    gather_candidates(Slow(), chs, "Some Book", "", logs.append)
+    assert logs[0].startswith("  icons: searching yotoicons.com for ")
+    progress = [m for m in logs if m.endswith(" searched")]
+    assert progress and all(re.fullmatch(r"    \d+/\d+ searched", m) for m in progress)
+
+
+def test_gather_candidates_quiet_when_fast(monkeypatch):
+    from audible_to_yoto import icon_gen
+    from audible_to_yoto.icon_gen import gather_candidates
+
+    monkeypatch.setattr(icon_gen.time, "monotonic", lambda: 0.0)
+
+    class Fast:
+        def search(self, term, pages=1):
+            return []
+
+    logs = []
+    gather_candidates(Fast(), [Chapter(index=1, title="1: Dragon", start_ms=0, length_ms=1)], "Book", "", logs.append)
+    assert len(logs) == 1  # just the "searching..." line

@@ -8,6 +8,7 @@ with no good match fall back to a generated icon (pixel digits, or a book glyph 
 from __future__ import annotations
 
 import hashlib
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -21,6 +22,7 @@ from .yotoicons import Icon, YotoIconsClient, YotoIconsError, download_cached
 
 MIN_POOL = 8  # a book tag with at least this many icons is specific enough to use
 POOL_PAGES = 4  # up to 104 icons for the book itself
+PROGRESS_EVERY_S = 5.0  # how often to report progress during the per-chapter searches
 
 
 def lookup_hash(chapters: list[Chapter], title: str, series_title: str, author: str, tag: str | None) -> str:
@@ -80,7 +82,15 @@ def gather_candidates(client: YotoIconsClient, chapters: list[Chapter], title: s
                 terms.append(term)
 
     failures = 0
-    for term in terms:
+    log(f"  icons: searching yotoicons.com for {len(terms)} chapter and title words (cached ones are instant)")
+    last_report = time.monotonic()
+    for n, term in enumerate(terms, 1):
+        # A heartbeat while uncached searches crawl along at the polite request rate, so a long
+        # book doesn't look hung. Time-based, so a fully cached run stays quiet.
+        now = time.monotonic()
+        if now - last_report >= PROGRESS_EVERY_S:
+            log(f"    {n - 1}/{len(terms)} searched")
+            last_report = now
         try:
             for icon in client.search(term, pages=1):
                 extra.setdefault(icon.id, icon)
