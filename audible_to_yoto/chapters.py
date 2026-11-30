@@ -13,6 +13,10 @@ from dataclasses import asdict, dataclass, field
 
 MAX_TRACK_MS = 60 * 60 * 1000  # Yoto: 60 minutes per track
 MAX_TRACK_BYTES = 95 * 1024 * 1024  # Yoto: 100 MB per track, keep headroom
+# Bump when normalize_chapters/plan_tracks would produce a different plan for the same input,
+# so saved plans in work/<ASIN>/chapters.json are rebuilt. 2: join back-to-back same-title markers.
+PLAN_VERSION = 2
+JOIN_GAP_MS = 1000  # markers this close together count as back-to-back
 
 _CREDITS_RE = re.compile(r"^\s*(opening|end|closing)\s+credits\s*$", re.IGNORECASE)
 _LEADING_NUMBER_RE = re.compile(r"^\s*(?:chapter\s+)?(\d{1,3})\s*[:.\-–—]?\s*", re.IGNORECASE)
@@ -98,12 +102,33 @@ def flatten_raw(chapters: list[dict], parent_title: str | None = None) -> list[d
     return out
 
 
+def join_repeated_titles(flat: list[dict]) -> list[dict]:
+    """Join back-to-back markers that share a title into one chapter.
+
+    Some publishers drop a marker every few minutes and repeat the chapter's title on each
+    ("Chapter 1: Mrs. Whatsit" four times in a row). Those are one chapter to a listener.
+    Untitled markers are left alone. Expects `flat` sorted by start offset.
+    """
+    out: list[dict] = []
+    for c in flat:
+        prev = out[-1] if out else None
+        if prev is not None and c["title"] and c["title"] == prev["title"]:
+            prev_end = prev["start_offset_ms"] + prev["length_ms"]
+            if c["start_offset_ms"] <= prev_end + JOIN_GAP_MS:
+                end = max(prev_end, c["start_offset_ms"] + c["length_ms"])
+                prev["length_ms"] = end - prev["start_offset_ms"]
+                continue
+        out.append(dict(c))
+    return out
+
+
 def normalize_chapters(raw: dict, skip_credits: bool = False) -> list[Chapter]:
     """Turn the whole `-chapters.json` document into ordered Chapter objects."""
     info = raw.get("content_metadata", {}).get("chapter_info", {})
     flat = flatten_raw(info.get("chapters", []))
     flat = [c for c in flat if c["length_ms"] > 0]
     flat.sort(key=lambda c: c["start_offset_ms"])
+    flat = join_repeated_titles(flat)
 
     chapters: list[Chapter] = []
     for i, c in enumerate(flat, 1):

@@ -83,3 +83,70 @@ def test_upload_without_cover_or_icon(tmp_path, chapters):
     assert body_cards[0]["cardId"] == "card1"
     assert "cover" not in client.cards[0]["metadata"]
     assert "display" not in client.cards[0]["content"]["chapters"][2]
+
+
+def _stage_chapters_setup(tmp_path, markers):
+    import json
+
+    from audible_to_yoto.audible_lib import DownloadSet
+
+    raw = {"content_metadata": {"chapter_info": {"chapters": [{"title": t, "start_offset_ms": s, "length_ms": n} for t, s, n in markers]}}}
+    cj = tmp_path / "Book-chapters.json"
+    cj.write_text(json.dumps(raw))
+    audio = tmp_path / "Book-LC_128_44100_stereo.aax"
+    audio.write_bytes(b"x")
+    ds = DownloadSet(base="Book", audio_path=audio, kind="aax", chapters_path=cj, cover_path=None)
+    wd = WorkDir(tmp_path / "work", "B1").ensure()
+    return wd, ds
+
+
+def _old_plan(wd, ds, chapter_dicts):
+    """A chapters.json as written before PLAN_VERSION existed."""
+    from audible_to_yoto.state import save_json
+
+    save_json(wd.chapters_json, {"asin": "B1", "source": {"path": str(ds.audio_path), "kind": "aax"}, "bitrate": "64k", "skip_credits": False, "chapters": chapter_dicts})
+
+
+def test_stage_chapters_rebuilds_old_plan_without_reconverting_unchanged_book(tmp_path):
+    from audible_to_yoto.chapters import PLAN_VERSION, Chapter, plan_tracks
+    from audible_to_yoto.pipeline import RunOptions, stage_chapters
+
+    wd, ds = _stage_chapters_setup(tmp_path, [("1: A", 0, 60_000), ("2: B", 60_000, 60_000)])
+    same = plan_tracks([Chapter(1, "1: A", 0, 60_000), Chapter(2, "2: B", 60_000, 60_000)], "64k")
+    _old_plan(wd, ds, [c.to_dict() for c in same])
+    wd.mp3_dir.mkdir(parents=True, exist_ok=True)
+    (wd.mp3_dir / "001.mp3").write_bytes(b"keep")
+    wd.icons_dir.mkdir(parents=True, exist_ok=True)
+    (wd.icons_dir / "001.png").write_bytes(b"keep")
+
+    chapters, reconvert = stage_chapters(wd, ds, RunOptions(), log=lambda m: None)
+    assert len(chapters) == 2 and not reconvert
+    assert (wd.mp3_dir / "001.mp3").exists() and (wd.icons_dir / "001.png").exists()
+    assert load_json(wd.chapters_json, {})["plan_version"] == PLAN_VERSION
+
+
+def test_stage_chapters_rejoins_split_book_and_retires_icons(tmp_path):
+    from audible_to_yoto.chapters import Chapter, plan_tracks
+    from audible_to_yoto.pipeline import RunOptions, stage_chapters
+
+    markers = [("1: A", 0, 60_000), ("1: A", 60_000, 60_000), ("2: B", 120_000, 60_000)]
+    wd, ds = _stage_chapters_setup(tmp_path, markers)
+    split = plan_tracks([Chapter(i, t, s, n) for i, (t, s, n) in enumerate(markers, 1)], "64k")
+    _old_plan(wd, ds, [c.to_dict() for c in split])
+    wd.mp3_dir.mkdir(parents=True, exist_ok=True)
+    for n in (1, 2, 3):
+        (wd.mp3_dir / f"{n:03d}.mp3").write_bytes(b"old")
+    wd.icons_dir.mkdir(parents=True, exist_ok=True)
+    (wd.icons_dir / "002.png").write_bytes(b"old")
+    wd.icons_json.write_text("{}")
+    logs = []
+
+    chapters, reconvert = stage_chapters(wd, ds, RunOptions(), log=logs.append)
+    assert [(c.title, c.length_ms) for c in chapters] == [("1: A", 120_000), ("2: B", 60_000)]
+    assert reconvert and not list(wd.mp3_dir.glob("*.mp3"))
+    assert not wd.icons_json.exists() and (wd.path / "icons.old" / "icons" / "002.png").exists()
+    assert any("matched again" in m for m in logs)
+
+    # Second run: plan is current, nothing changes.
+    chapters2, reconvert2 = stage_chapters(wd, ds, RunOptions(), log=logs.append)
+    assert len(chapters2) == 2 and not reconvert2

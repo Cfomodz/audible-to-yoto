@@ -96,3 +96,50 @@ def test_round_trip_dict(chapters):
     assert d["tracks"][0]["file"] == "mp3/002.mp3"
     back = Chapter.from_dict(d)
     assert back == chapters[1]
+
+
+def _raw(markers):
+    return {"content_metadata": {"chapter_info": {"chapters": [
+        {"title": t, "start_offset_ms": s, "length_ms": n} for t, s, n in markers
+    ]}}}
+
+
+def test_joins_back_to_back_markers_with_same_title():
+    chs = normalize_chapters(_raw([
+        ("Intro", 0, 1000),
+        ("Chapter 1: Mrs. Whatsit", 1000, 400_000),
+        ("Chapter 1: Mrs. Whatsit", 401_000, 450_000),
+        ("Chapter 1: Mrs. Whatsit", 851_000, 440_000),
+        ("Chapter 2: Mrs. Who", 1_291_000, 460_000),
+        ("Chapter 2: Mrs. Who", 1_751_000, 545_000),
+    ]))
+    assert [(c.index, c.title, c.start_ms, c.length_ms) for c in chs] == [
+        (1, "Intro", 0, 1000),
+        (2, "Chapter 1: Mrs. Whatsit", 1000, 1_290_000),
+        (3, "Chapter 2: Mrs. Who", 1_291_000, 1_005_000),
+    ]
+
+
+def test_join_tolerates_tiny_gap_but_not_real_gap_or_interruption():
+    chs = normalize_chapters(_raw([
+        ("A", 0, 1000), ("A", 1500, 1000),        # 500 ms gap: joined
+        ("A", 10_000, 1000),                       # 7.5 s gap: separate
+        ("B", 11_000, 1000), ("A", 12_000, 1000),  # same title, not adjacent: separate
+    ]))
+    assert [(c.title, c.start_ms, c.length_ms) for c in chs] == [("A", 0, 2500), ("A", 10_000, 1000), ("B", 11_000, 1000), ("A", 12_000, 1000)]
+
+
+def test_untitled_markers_are_not_joined():
+    chs = normalize_chapters(_raw([("", 0, 1000), ("", 1000, 1000)]))
+    assert [c.title for c in chs] == ["Chapter 1", "Chapter 2"]
+
+
+def test_joined_chapter_over_an_hour_is_split_into_parts():
+    chs = plan_tracks(normalize_chapters(_raw([("Long", i * 1_800_000, 1_800_000) for i in range(3)])), "64k")
+    assert len(chs) == 1 and chs[0].length_ms == 5_400_000
+    assert [t.parts for t in chs[0].tracks] == [2, 2]
+
+
+def test_join_then_skip_credits():
+    chs = normalize_chapters(_raw([("Opening Credits", 0, 10), ("Opening Credits", 10, 10), ("1: Go", 20, 100)]), skip_credits=True)
+    assert [(c.index, c.title) for c in chs] == [(1, "1: Go")]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Callable
 from . import audible_lib
 from .audible_lib import Book, DownloadSet
 from .card import build_content_body, body_hash, card_title, readable_size, split_into_cards
-from .chapters import Chapter, normalize_chapters, plan_tracks
+from .chapters import PLAN_VERSION, Chapter, normalize_chapters, plan_tracks
 from .config import DEFAULT_BITRATE, Config
 from .convert import convert_tracks, probe_duration_ms
 from .covers import prepare_cover
@@ -65,7 +66,8 @@ def stage_download(cfg: Config, book: Book, log: Callable[[str], None]) -> Downl
 def stage_chapters(wd: WorkDir, ds: DownloadSet, opts: RunOptions, log: Callable[[str], None]) -> tuple[list[Chapter], bool]:
     """Returns (chapters, reconvert_needed)."""
     previous = load_json(wd.chapters_json, None)
-    if previous and previous.get("bitrate") == opts.bitrate and previous.get("skip_credits") == opts.skip_credits and previous.get("source", {}).get("path") == str(ds.audio_path):
+    same_settings = bool(previous) and previous.get("bitrate") == opts.bitrate and previous.get("skip_credits") == opts.skip_credits and previous.get("source", {}).get("path") == str(ds.audio_path)
+    if same_settings and previous.get("plan_version") == PLAN_VERSION:
         chapters = [Chapter.from_dict(c) for c in previous["chapters"]]
         return chapters, opts.force_convert
 
@@ -74,19 +76,52 @@ def stage_chapters(wd: WorkDir, ds: DownloadSet, opts: RunOptions, log: Callable
     if not chapters:
         raise PipelineError(f"{ds.chapters_path.name} has no chapters")
     plan_tracks(chapters, opts.bitrate)
-    reconvert = bool(previous)
-    if reconvert:
-        log("  chapters: settings changed since last run; audio will be re-encoded")
-        for old in wd.mp3_dir.glob("*.mp3"):
-            old.unlink()
+    new_dicts = [c.to_dict() for c in chapters]
+
+    reconvert = False
+    if previous:
+        old_dicts = previous.get("chapters", [])
+        # Only re-encode when the tracks really differ: a plan rebuilt for a newer PLAN_VERSION
+        # is often identical, and those books should not be converted again.
+        reconvert = not same_settings or old_dicts != new_dicts
+        if reconvert:
+            log("  chapters: chapter plan or settings changed since last run; audio will be re-encoded")
+            for old in wd.mp3_dir.glob("*.mp3"):
+                old.unlink()
+        if _bounds(old_dicts) != _bounds(new_dicts):
+            _retire_icons(wd, log)
+
     save_json(wd.chapters_json, {
         "asin": wd.asin,
+        "plan_version": PLAN_VERSION,
         "source": {"path": str(ds.audio_path), "kind": ds.kind},
         "bitrate": opts.bitrate,
         "skip_credits": opts.skip_credits,
-        "chapters": [c.to_dict() for c in chapters],
+        "chapters": new_dicts,
     })
     return chapters, reconvert or opts.force_convert
+
+
+def _bounds(chapter_dicts: list[dict]) -> list[tuple]:
+    return [(c.get("title"), c.get("start_ms"), c.get("length_ms")) for c in chapter_dicts]
+
+
+def _retire_icons(wd: WorkDir, log: Callable[[str], None]) -> None:
+    """Icons are keyed by chapter number, so a new chapter list invalidates them all.
+
+    Move them aside (not delete: some may be hand-made) so they are matched again.
+    """
+    if not wd.icons_dir.exists() and not wd.icons_json.exists():
+        return
+    old = wd.path / "icons.old"
+    if old.exists():
+        shutil.rmtree(old)
+    old.mkdir()
+    if wd.icons_dir.exists():
+        wd.icons_dir.rename(old / wd.icons_dir.name)
+    if wd.icons_json.exists():
+        wd.icons_json.rename(old / wd.icons_json.name)
+    log(f"  chapters: chapter list changed; previous icons moved to {old} and will be matched again")
 
 
 def stage_convert(wd: WorkDir, book: Book, ds: DownloadSet, chapters: list[Chapter], opts: RunOptions, force: bool, log: Callable[[str], None]) -> None:
