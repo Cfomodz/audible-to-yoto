@@ -3,7 +3,7 @@ aax_downloads/
 work/
 overrides/
 library.json
-upload.log
+upload*.log
 
 # Python
 __pycache__/
