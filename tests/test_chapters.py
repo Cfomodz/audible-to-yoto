@@ -1,3 +1,5 @@
+import pytest
+
 from audible_to_yoto.chapters import (
     Chapter,
     bytes_per_second,
@@ -143,3 +145,38 @@ def test_joined_chapter_over_an_hour_is_split_into_parts():
 def test_join_then_skip_credits():
     chs = normalize_chapters(_raw([("Opening Credits", 0, 10), ("Opening Credits", 10, 10), ("1: Go", 20, 100)]), skip_credits=True)
     assert [(c.index, c.title) for c in chs] == [(1, "1: Go")]
+
+
+def test_parse_overrides_accepts_objects_and_shorthand():
+    from audible_to_yoto.chapters import parse_overrides
+
+    got = parse_overrides({"source": "note", "chapters": {"1": {"title": " An Unexpected Party ", "icon": "door"}, "2": "Roast Mutton", "3": {"icon": "ring", "other": 1}}})
+    assert got == {1: {"title": "An Unexpected Party", "icon": "door"}, 2: {"title": "Roast Mutton"}, 3: {"icon": "ring"}}
+
+
+@pytest.mark.parametrize("bad", [
+    [], {"chapters": []}, {"chapters": {"one": "x"}}, {"chapters": {"0": "x"}},
+    {"chapters": {"1": 5}}, {"chapters": {"1": {"title": ""}}}, {"chapters": {"1": {"icon": 3}}},
+])
+def test_parse_overrides_rejects_bad_shapes(bad):
+    from audible_to_yoto.chapters import parse_overrides
+
+    with pytest.raises(ValueError):
+        parse_overrides(bad)
+
+
+def test_overrides_apply_after_joining_and_count_credits():
+    raw = _raw([("Opening Credits", 0, 10), ("Chapter 1", 10, 50), ("Chapter 1", 60, 50), ("Chapter 2", 110, 50), ("End Credits", 160, 10)])
+    chs = normalize_chapters(raw, overrides={2: {"title": "The Door", "icon": "door"}, 3: {"icon": "cat"}})
+    assert [(c.index, c.title, c.icon_tag) for c in chs] == [
+        (1, "Opening Credits", None), (2, "The Door", "door"), (3, "Chapter 2", "cat"), (4, "End Credits", None)]
+    # Same numbering with --skip-credits: overrides refer to the book's chapters, not card positions.
+    skipped = normalize_chapters(raw, skip_credits=True, overrides={2: {"title": "The Door"}})
+    assert [(c.index, c.title) for c in skipped] == [(1, "The Door"), (2, "Chapter 2")]
+
+
+def test_icon_tag_round_trips_and_is_absent_when_unset():
+    plain = Chapter(index=1, title="A", start_ms=0, length_ms=1)
+    assert "icon_tag" not in plain.to_dict()
+    tagged = Chapter(index=1, title="A", start_ms=0, length_ms=1, icon_tag="cat")
+    assert Chapter.from_dict(tagged.to_dict()).icon_tag == "cat"

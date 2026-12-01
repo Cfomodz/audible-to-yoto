@@ -86,6 +86,25 @@ Check the matches before uploading with `audible-to-yoto icons --asin <ASIN>`, w
 
 Icons come from the yotoicons.com community. Credit the uploaders if you share a card; the `icons` command prints them.
 
+### Chapter titles and icon words
+
+Audible's chapter names are sometimes just "Chapter 1", "Chapter 2". To show something better, add `overrides/<ASIN>.json` next to `work/` (the folder is gitignored):
+
+```json
+{
+  "chapters": {
+    "1": {"title": "An Unexpected Party", "icon": "door"},
+    "2": {"title": "Roast Mutton", "icon": "troll"},
+    "5": {"icon": "ring"}
+  }
+}
+```
+
+- Numbers count every chapter in book order, credits included, as listed in `work/<ASIN>/chapters.json` (`"index"`, when `--skip-credits` is not used).
+- `title` replaces the chapter's name on the card. `icon` is searched on yotoicons.com for that chapter instead of words from the title. Either can be left out; unlisted chapters are unchanged. A plain string (`"1": "An Unexpected Party"`) is shorthand for a title.
+- The next `run` picks up the file. Changing titles or icon words re-matches that book's icons and updates the card, but does not re-encode or re-upload any audio.
+- Any other keys in the file (a `"source"` note, say) are ignored.
+
 ## Yoto limits
 
 From Yoto's Make-Your-Own documentation: 100 tracks per card, 100 MB or 60 minutes per track, 500 MB per card. At the default 64 kbps mono that is about 17 hours per card. The tool enforces all three.

@@ -195,7 +195,11 @@ def chapter_terms(ch: Chapter, max_terms: int = 8) -> list[str]:
 
     Community icons are tagged with the thing drawn, not with chapter titles, so the single
     words are what usually find something: "Riddles in the Dark" hits on "riddle".
+    An icon word from overrides/<ASIN>.json replaces all of this.
     """
+    if ch.icon_tag:
+        phrase = normalize(ch.icon_tag)
+        return [phrase] + [w for w in _icon_tag_words(ch.icon_tag) if w != phrase]
     if ch.credits or is_front_matter(ch.title):
         return []
     words = tokens(matchable_title(ch.title))
@@ -267,8 +271,34 @@ def shared_words(chapter_stems: set[str], icon_stems: set[str], book_stems: set[
     return out
 
 
+def _icon_tag_words(icon_tag: str) -> list[str]:
+    # A word the user chose is meant even if it is short or common ("ox", "home").
+    return tokens(icon_tag) or normalize(icon_tag).split()
+
+
+def _score_icon_tag(icon_tag: str, icon: Icon) -> float:
+    """Score for a chapter whose icon word was chosen by hand in overrides/<ASIN>.json.
+
+    The word is trusted, so none of the guards against incidental title words apply: any icon
+    tagged with it qualifies, and icons mostly *about* it (few other tags) rank first.
+    """
+    wanted = stems(_icon_tag_words(icon_tag))
+    icon_stems = stems(tokens(f"{icon.tag1} {icon.tag2}"))
+    if not wanted or not icon_stems:
+        return 0.0
+    shared = shared_words(wanted, icon_stems, set())
+    if not shared:
+        return 0.0
+    focus = sum(shared.values()) / len(icon_stems)
+    value = sum(strength * (1.0 + min(len(word), 10) / 20.0) for word, strength in shared.items())
+    value *= 0.75 + 0.5 * min(focus, 1.0)
+    return MIN_SCORE + value + min(math.log10(icon.downloads + 1) / 10.0, 0.3)
+
+
 def score(ch: Chapter, icon: Icon, book_stems: set[str]) -> float:
     """How well an icon fits a chapter. Higher is better; 0 means no signal."""
+    if ch.icon_tag:
+        return _score_icon_tag(ch.icon_tag, icon)
     if ch.credits or is_front_matter(ch.title):
         return 0.0
     chapter_words = tokens(matchable_title(ch.title))

@@ -150,3 +150,58 @@ def test_stage_chapters_rejoins_split_book_and_retires_icons(tmp_path):
     # Second run: plan is current, nothing changes.
     chapters2, reconvert2 = stage_chapters(wd, ds, RunOptions(), log=logs.append)
     assert len(chapters2) == 2 and not reconvert2
+
+
+def test_stage_chapters_title_override_updates_card_but_not_audio(tmp_path):
+    import json
+
+    from audible_to_yoto.pipeline import RunOptions, stage_chapters
+
+    wd, ds = _stage_chapters_setup(tmp_path, [("Chapter 1", 0, 60_000), ("Chapter 2", 60_000, 60_000)])
+    ov = tmp_path / "B1.json"
+    logs = []
+    stage_chapters(wd, ds, RunOptions(), log=logs.append, overrides_path=ov)  # no file yet
+    assert "overrides_sha" not in load_json(wd.chapters_json, {})
+    wd.mp3_dir.mkdir(parents=True, exist_ok=True)
+    (wd.mp3_dir / "001.mp3").write_bytes(b"keep")
+    wd.icons_dir.mkdir(parents=True, exist_ok=True)
+    (wd.icons_dir / "001.png").write_bytes(b"old")
+
+    ov.write_text(json.dumps({"chapters": {"1": {"title": "The Door", "icon": "door"}}}))
+    chapters, reconvert = stage_chapters(wd, ds, RunOptions(), log=logs.append, overrides_path=ov)
+    assert [(c.title, c.icon_tag) for c in chapters] == [("The Door", "door"), ("Chapter 2", None)]
+    assert not reconvert and (wd.mp3_dir / "001.mp3").exists()  # no re-encode, so no re-upload
+    assert (wd.path / "icons.old" / "icons" / "001.png").exists()  # icons matched again
+    assert load_json(wd.chapters_json, {})["overrides_sha"]
+
+    # Unchanged file: plan reused as is.
+    assert stage_chapters(wd, ds, RunOptions(), log=logs.append, overrides_path=ov)[1] is False
+    # Removing the file restores Audible's titles, still without re-encoding.
+    ov.unlink()
+    chapters, reconvert = stage_chapters(wd, ds, RunOptions(), log=logs.append, overrides_path=ov)
+    assert [c.title for c in chapters] == ["Chapter 1", "Chapter 2"] and not reconvert
+
+
+def test_stage_chapters_bad_overrides_file_is_a_clear_error(tmp_path):
+    import pytest
+
+    from audible_to_yoto.pipeline import PipelineError, RunOptions, stage_chapters
+
+    wd, ds = _stage_chapters_setup(tmp_path, [("Chapter 1", 0, 60_000)])
+    ov = tmp_path / "B1.json"
+    ov.write_text('{"chapters": {"1": {"title": "x",}}}')
+    with pytest.raises(PipelineError, match="B1.json"):
+        stage_chapters(wd, ds, RunOptions(), log=lambda m: None, overrides_path=ov)
+
+
+def test_stage_chapters_warns_about_chapters_past_the_end(tmp_path):
+    import json
+
+    from audible_to_yoto.pipeline import RunOptions, stage_chapters
+
+    wd, ds = _stage_chapters_setup(tmp_path, [("Chapter 1", 0, 60_000)])
+    ov = tmp_path / "B1.json"
+    ov.write_text(json.dumps({"chapters": {"1": "One", "9": "Nine"}}))
+    logs = []
+    stage_chapters(wd, ds, RunOptions(), log=logs.append, overrides_path=ov)
+    assert any("[9]" in m and "ignored" in m for m in logs)

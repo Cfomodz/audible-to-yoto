@@ -1,7 +1,9 @@
 # User content (downloads, converted audio, generated icons, upload state)
 aax_downloads/
 work/
+overrides/
 library.json
+upload.log
 
 # Python
 __pycache__/

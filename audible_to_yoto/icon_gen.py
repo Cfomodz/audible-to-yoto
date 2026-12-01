@@ -27,7 +27,8 @@ PROGRESS_EVERY_S = 5.0  # how often to report progress during the per-chapter se
 
 def lookup_hash(chapters: list[Chapter], title: str, series_title: str, author: str, tag: str | None) -> str:
     """Identifies one search: the same book, chapters, and tag never needs searching twice."""
-    payload = "\x1f".join([title, series_title, author, tag or "", *(f"{c.index}\x1e{c.title}" for c in chapters)])
+    # The icon word is appended only when set, so books without overrides keep their old hash.
+    payload = "\x1f".join([title, series_title, author, tag or "", *(f"{c.index}\x1e{c.title}" + (f"\x1e{c.icon_tag}" if c.icon_tag else "") for c in chapters)])
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -75,7 +76,7 @@ def gather_candidates(client: YotoIconsClient, chapters: list[Chapter], title: s
     extra: dict[str, Icon] = {}
     terms: list[str] = list(title_word_terms(title)) + [t for t in author_terms(author) if t not in title_word_terms(title)]
     for ch in chapters:
-        if ch.credits:
+        if ch.credits and not ch.icon_tag:
             continue
         for term in chapter_terms(ch):
             if term not in terms:

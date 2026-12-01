@@ -33,6 +33,11 @@ class Config:
     def work_dir(self) -> Path:
         return self.data_path / "work"
 
+    @property
+    def overrides_dir(self) -> Path:
+        """Optional hand-written chapter titles and icon words: overrides/<ASIN>.json."""
+        return self.data_path / "overrides"
+
 
 def load_config() -> Config:
     if not CONFIG_PATH.exists():

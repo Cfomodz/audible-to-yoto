@@ -246,3 +246,15 @@ def test_gather_candidates_quiet_when_fast(monkeypatch):
     logs = []
     gather_candidates(Fast(), [Chapter(index=1, title="1: Dragon", start_ms=0, length_ms=1)], "Book", "", logs.append)
     assert len(logs) == 1  # just the "searching..." line
+
+
+def test_lookup_hash_unchanged_for_chapters_without_icon_words():
+    import hashlib as _h
+
+    from audible_to_yoto.icon_gen import lookup_hash
+
+    chs = [Chapter(index=1, title="A", start_ms=0, length_ms=1)]
+    old = _h.sha256("\x1f".join(["T", "", "", "", "1\x1eA"]).encode()).hexdigest()
+    assert lookup_hash(chs, "T", "", "", None) == old
+    tagged = [Chapter(index=1, title="A", start_ms=0, length_ms=1, icon_tag="cat")]
+    assert lookup_hash(tagged, "T", "", "", None) != old

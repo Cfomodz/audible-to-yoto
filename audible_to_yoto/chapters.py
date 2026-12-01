@@ -43,6 +43,7 @@ class Chapter:
     length_ms: int
     credits: bool = False
     tracks: list[TrackSpec] = field(default_factory=list)
+    icon_tag: str | None = None  # from overrides/<ASIN>.json: search yotoicons.com for this instead
 
     @property
     def end_ms(self) -> int:
@@ -56,6 +57,8 @@ class Chapter:
         d = asdict(self)
         for t in d["tracks"]:
             t["file"] = f"mp3/{t['no']:03d}.mp3"
+        if d["icon_tag"] is None:
+            del d["icon_tag"]  # keep plans of books without overrides exactly as before
         return d
 
     @classmethod
@@ -64,7 +67,7 @@ class Chapter:
             TrackSpec(no=t["no"], start_ms=t["start_ms"], length_ms=t["length_ms"], part=t.get("part", 1), parts=t.get("parts", 1))
             for t in d.get("tracks", [])
         ]
-        return cls(index=d["index"], title=d["title"], start_ms=d["start_ms"], length_ms=d["length_ms"], credits=d.get("credits", False), tracks=tracks)
+        return cls(index=d["index"], title=d["title"], start_ms=d["start_ms"], length_ms=d["length_ms"], credits=d.get("credits", False), tracks=tracks, icon_tag=d.get("icon_tag"))
 
 
 def is_credits(title: str) -> bool:
@@ -122,21 +125,56 @@ def join_repeated_titles(flat: list[dict]) -> list[dict]:
     return out
 
 
-def normalize_chapters(raw: dict, skip_credits: bool = False) -> list[Chapter]:
-    """Turn the whole `-chapters.json` document into ordered Chapter objects."""
+def joined_markers(raw: dict) -> list[dict]:
+    """Audible's markers, flattened, ordered, and with back-to-back repeats joined."""
     info = raw.get("content_metadata", {}).get("chapter_info", {})
     flat = flatten_raw(info.get("chapters", []))
     flat = [c for c in flat if c["length_ms"] > 0]
     flat.sort(key=lambda c: c["start_offset_ms"])
-    flat = join_repeated_titles(flat)
+    return join_repeated_titles(flat)
+
+
+def parse_overrides(data: dict) -> dict[int, dict]:
+    """Validate an overrides/<ASIN>.json document into {chapter number: {"title", "icon"}}.
+
+    Chapter numbers count every chapter in book order, credits included, after back-to-back
+    repeats are joined. Anything not listed keeps Audible's title and the automatic icon match.
+    """
+    if not isinstance(data, dict) or not isinstance(data.get("chapters", {}), dict):
+        raise ValueError('expected {"chapters": {"1": {"title": "...", "icon": "..."}}}')
+    out: dict[int, dict] = {}
+    for key, entry in data.get("chapters", {}).items():
+        if not str(key).strip().isdigit() or int(key) < 1:
+            raise ValueError(f"chapter key {key!r} is not a chapter number")
+        if isinstance(entry, str):
+            entry = {"title": entry}
+        if not isinstance(entry, dict):
+            raise ValueError(f"chapter {key}: expected an object with \"title\" and/or \"icon\"")
+        clean = {}
+        for field_name in ("title", "icon"):
+            value = entry.get(field_name)
+            if value is None:
+                continue
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"chapter {key}: {field_name!r} must be non-empty text")
+            clean[field_name] = value.strip()
+        out[int(key)] = clean
+    return out
+
+
+def normalize_chapters(raw: dict, skip_credits: bool = False, overrides: dict[int, dict] | None = None) -> list[Chapter]:
+    """Turn the whole `-chapters.json` document into ordered Chapter objects."""
+    flat = joined_markers(raw)
+    overrides = overrides or {}
 
     chapters: list[Chapter] = []
     for i, c in enumerate(flat, 1):
-        title = c["title"] or f"Chapter {i}"
+        o = overrides.get(i, {})
+        title = o.get("title") or c["title"] or f"Chapter {i}"
         credits = is_credits(title)
         if skip_credits and credits:
             continue
-        chapters.append(Chapter(index=len(chapters) + 1, title=title, start_ms=c["start_offset_ms"], length_ms=c["length_ms"], credits=credits))
+        chapters.append(Chapter(index=len(chapters) + 1, title=title, start_ms=c["start_offset_ms"], length_ms=c["length_ms"], credits=credits, icon_tag=o.get("icon")))
     return chapters
 
 

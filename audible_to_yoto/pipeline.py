@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 import time
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ from typing import Callable
 from . import audible_lib
 from .audible_lib import Book, DownloadSet
 from .card import build_content_body, body_hash, card_title, readable_size, split_into_cards
-from .chapters import PLAN_VERSION, Chapter, normalize_chapters, plan_tracks
+from .chapters import PLAN_VERSION, Chapter, joined_markers, normalize_chapters, parse_overrides, plan_tracks
 from .config import DEFAULT_BITRATE, Config
 from .convert import convert_tracks, probe_duration_ms
 from .covers import prepare_cover
@@ -63,27 +64,46 @@ def stage_download(cfg: Config, book: Book, log: Callable[[str], None]) -> Downl
     return ds
 
 
-def stage_chapters(wd: WorkDir, ds: DownloadSet, opts: RunOptions, log: Callable[[str], None]) -> tuple[list[Chapter], bool]:
+def load_overrides(path: Path | None) -> tuple[dict[int, dict], str | None]:
+    """Read overrides/<ASIN>.json if present. Returns (overrides, sha256 of the file or None)."""
+    if path is None or not path.exists():
+        return {}, None
+    data = path.read_bytes()
+    try:
+        return parse_overrides(json.loads(data)), hashlib.sha256(data).hexdigest()
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+        raise PipelineError(f"{path}: {exc}") from exc
+
+
+def stage_chapters(wd: WorkDir, ds: DownloadSet, opts: RunOptions, log: Callable[[str], None], overrides_path: Path | None = None) -> tuple[list[Chapter], bool]:
     """Returns (chapters, reconvert_needed)."""
+    overrides, overrides_sha = load_overrides(overrides_path)
     previous = load_json(wd.chapters_json, None)
     same_settings = bool(previous) and previous.get("bitrate") == opts.bitrate and previous.get("skip_credits") == opts.skip_credits and previous.get("source", {}).get("path") == str(ds.audio_path)
-    if same_settings and previous.get("plan_version") == PLAN_VERSION:
+    if same_settings and previous.get("plan_version") == PLAN_VERSION and previous.get("overrides_sha") == overrides_sha:
         chapters = [Chapter.from_dict(c) for c in previous["chapters"]]
         return chapters, opts.force_convert
 
     raw = load_json(ds.chapters_path, {})
-    chapters = normalize_chapters(raw, skip_credits=opts.skip_credits)
+    chapters = normalize_chapters(raw, skip_credits=opts.skip_credits, overrides=overrides)
     if not chapters:
         raise PipelineError(f"{ds.chapters_path.name} has no chapters")
+    if overrides:
+        total = len(joined_markers(raw))
+        unknown = sorted(n for n in overrides if n > total)
+        log(f"  chapters: applied {overrides_path.name} ({len(overrides) - len(unknown)} chapter(s))")
+        if unknown:
+            log(f"  chapters: warning: {overrides_path.name} lists chapter(s) {unknown} but the book has {total}; ignored")
     plan_tracks(chapters, opts.bitrate)
     new_dicts = [c.to_dict() for c in chapters]
 
     reconvert = False
     if previous:
         old_dicts = previous.get("chapters", [])
-        # Only re-encode when the tracks really differ: a plan rebuilt for a newer PLAN_VERSION
-        # is often identical, and those books should not be converted again.
-        reconvert = not same_settings or old_dicts != new_dicts
+        # Only re-encode when the audio cuts really differ. A plan rebuilt for a newer
+        # PLAN_VERSION is often identical, and a title change only touches the card: re-encoding
+        # would change every file's sha256 and force every track to upload to Yoto again.
+        reconvert = not same_settings or _cuts(old_dicts) != _cuts(new_dicts)
         if reconvert:
             log("  chapters: chapter plan or settings changed since last run; audio will be re-encoded")
             for old in wd.mp3_dir.glob("*.mp3"):
@@ -91,19 +111,28 @@ def stage_chapters(wd: WorkDir, ds: DownloadSet, opts: RunOptions, log: Callable
         if _bounds(old_dicts) != _bounds(new_dicts):
             _retire_icons(wd, log)
 
-    save_json(wd.chapters_json, {
+    plan = {
         "asin": wd.asin,
         "plan_version": PLAN_VERSION,
         "source": {"path": str(ds.audio_path), "kind": ds.kind},
         "bitrate": opts.bitrate,
         "skip_credits": opts.skip_credits,
         "chapters": new_dicts,
-    })
+    }
+    if overrides_sha:
+        plan["overrides_sha"] = overrides_sha
+    save_json(wd.chapters_json, plan)
     return chapters, reconvert or opts.force_convert
 
 
 def _bounds(chapter_dicts: list[dict]) -> list[tuple]:
-    return [(c.get("title"), c.get("start_ms"), c.get("length_ms")) for c in chapter_dicts]
+    """What the icons depend on: each chapter's place, title, and override icon word."""
+    return [(c.get("title"), c.get("start_ms"), c.get("length_ms"), c.get("icon_tag")) for c in chapter_dicts]
+
+
+def _cuts(chapter_dicts: list[dict]) -> list[tuple]:
+    """What the MP3 files depend on: where each track starts and how long it runs."""
+    return [(t.get("no"), t.get("start_ms"), t.get("length_ms")) for c in chapter_dicts for t in c.get("tracks", [])]
 
 
 def _retire_icons(wd: WorkDir, log: Callable[[str], None]) -> None:
@@ -273,7 +302,7 @@ def run_book(cfg: Config, book: Book, opts: RunOptions, client_factory: Callable
     log(f"\n== {book.title}  [{book.asin}]")
     wd = WorkDir(cfg.work_dir, book.asin).ensure()
     ds = stage_download(cfg, book, log)
-    chapters, reconvert = stage_chapters(wd, ds, opts, log)
+    chapters, reconvert = stage_chapters(wd, ds, opts, log, overrides_path=cfg.overrides_dir / f"{book.asin}.json")
     n_tracks = sum(len(c.tracks) for c in chapters)
     log(f"  chapters: {len(chapters)} ({n_tracks} tracks, {sum(c.length_ms for c in chapters) / 3_600_000:.1f} h)")
 

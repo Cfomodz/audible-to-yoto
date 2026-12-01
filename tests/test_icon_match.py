@@ -264,3 +264,22 @@ def test_filler_words_do_not_score():
     ch = Chapter(index=1, title="I Get a New Enemy for Christmas", start_ms=0, length_ms=1)
     gets = Icon(id="1", category="misc", tag1="gets", tag2="", author="x", downloads=999)
     assert score(ch, gets, set()) == 0.0
+
+
+def test_icon_word_replaces_title_search_terms():
+    ch = Chapter(index=3, title="Chapter 3", start_ms=0, length_ms=1, icon_tag="Black Cat")
+    assert chapter_terms(ch) == ["black cat", "black", "cat"]
+    credits = Chapter(index=1, title="Opening Credits", start_ms=0, length_ms=1, credits=True, icon_tag="ox")
+    assert chapter_terms(credits) == ["ox"]
+
+
+def test_icon_word_is_trusted_when_scoring():
+    cat = Icon(id="1", category="animals", tag1="cat", tag2="", author="x", downloads=10)
+    busy = Icon(id="2", category="misc", tag1="cat", tag2="hat party cake", author="x", downloads=10)
+    dog = Icon(id="3", category="animals", tag1="dog", tag2="", author="x", downloads=10)
+    ch = Chapter(index=3, title="Chapter 3", start_ms=0, length_ms=1, icon_tag="cat")
+    assert score(ch, cat, set()) >= 1.2  # "cat" is short and would be rejected from a title
+    assert score(ch, cat, set()) > score(ch, busy, set()) > 0
+    assert score(ch, dog, set()) == 0.0
+    # Without the override the same untitled chapter matches nothing.
+    assert score(Chapter(index=3, title="Chapter 3", start_ms=0, length_ms=1), cat, set()) == 0.0
